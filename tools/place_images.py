@@ -1,7 +1,7 @@
 """Put the graph's 610 images where the code expects to find them.
 
 The images arrive in two ways and the graph does not care which: every entity refers to a
-picture as `output/extracted_images/<folder>/<file>`. The data archive ships the 255 we can
+picture as `output/extracted_images/<folder>/<file>`. The dataset ships the 255 we can
 redistribute -- 213 ours and our collaborators', 42 from Wikimedia Commons -- under
 `images/<rights group>/<folder>/<file>`, keeping the folder because 55 file names repeat
 across the seminar folders and a flat copy would collide. The other 355 belong to the sites
@@ -9,7 +9,7 @@ they were collected from; those are downloaded from the address recorded in the 
 
 One command does both:
 
-    python tools/place_images.py --data ../washi-data
+    python tools/place_images.py --data ../WashiMMKG
 
 Every file, copied or downloaded, is checked against the SHA-256 recorded when the image
 was first collected, so a picture that has since been replaced on its site is reported
@@ -26,6 +26,7 @@ import pathlib
 import shutil
 import time
 import urllib.request
+import zipfile
 
 UA = ("WashiMMKG-fetch/1.0 (academic dataset reconstruction; "
       "see the paper's data availability statement)")
@@ -66,6 +67,13 @@ def main() -> int:
     rows = list(csv.DictReader(manifest.open()))
     sums_path = images / "checksums.json"
     sums = json.loads(sums_path.read_text()) if sums_path.exists() else {}
+
+    # The dataset repository holds the shipped images as one archive; unpack it once.
+    packed = images / "supplied_images.zip"
+    if packed.exists() and not any((images / g).exists() for g in GROUP.values()):
+        with zipfile.ZipFile(packed) as z:
+            z.extractall(images)
+        print(f"unpacked {packed.name}")
 
     copied = already = wrong = absent = 0
     for r in (x for x in rows if x["included"] == "yes"):

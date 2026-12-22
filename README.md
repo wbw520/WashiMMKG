@@ -111,32 +111,39 @@ cannot be separated afterwards.
 
 ## Data
 
-The graph, the benchmark and the images that we are entitled to pass on are available to
-anyone who signs the data use agreement: download
-[WashiMMKG_Data_Use_Agreement.docx](https://github.com/wbw520/WashiMMKG/raw/main/WashiMMKG_Data_Use_Agreement.docx),
-complete and sign it, and send it as a PDF to wang@im.sanken.osaka-u.ac.jp; a download
-link is sent in reply. The agreement permits non-commercial research and teaching, which
-includes reproducing the results of the paper and evaluating other methods on the
-benchmark, and it does not permit commercial use. The data come as an archive with every
-text component in full and 255 of the graph's 610 images (213 recorded by the authors or
-provided by their collaborators, 42 from Wikimedia Commons). Images that we cannot redistribute are listed in the archive's
-manifest with their source, and a recovered file address where one exists; given the
-archive,
+The graph, the benchmark, the 92 questions written independently of the graph and the
+images that we are entitled to pass on are at
+<https://huggingface.co/datasets/wbw520wbw520/WashiMMKG>, available to anyone who accepts
+the data use agreement. Request access on that page: the form shows the agreement in full
+and asks for your name, institution, project and intended use, and the corresponding author
+then grants access. The agreement ([DATA_USE_AGREEMENT.md](DATA_USE_AGREEMENT.md)) permits
+non-commercial research and teaching, which includes reproducing the results of the paper
+and evaluating other methods on the benchmark, and it does not permit commercial use.
+
+The dataset holds every text component in full and 255 of the graph's 610 images (213
+recorded by the authors or provided by their collaborators, 42 from Wikimedia Commons).
+Images that we cannot redistribute are listed in its manifest with their source, and a
+recovered file address where one exists. With the dataset downloaded,
 
 ```bash
-python tools/place_images.py --data ../washi-data
+python tools/place_images.py --data ../WashiMMKG
 ```
 
-puts all of them where the graph expects: it copies the shipped ones out of the archive
-and downloads the rest, verifying each against the checksum recorded when the image was
-first collected. Text-only reproduction does not need them; the multimodal and
-multimodal-chain templates do. Point the code at them by setting the paths in
-`config.yaml`; `WASHI_RESULTS` selects which results directory the reporting tools read.
+puts all of them where the graph expects: it unpacks the supplied ones and downloads the
+rest, verifying each against the checksum recorded when the image was first collected.
+Text-only reproduction does not need them; the multimodal and multimodal-chain templates
+do. Point the code at the graph and the benchmark by setting the paths in `config.yaml`;
+`WASHI_RESULTS` selects which results directory the reporting tools read.
+
+To run the independent questions, copy the dataset's `independent_questions/` folder to
+`bench/independent/` and pass `--qa bench/independent/questions.json --split all` to
+`wikirag.evaluate`. They have no reference triples, so only answer accuracy is reported.
 
 ## License
 
-The code is released under the Apache License 2.0; see `LICENSE`. The graph, the benchmark
-and the images are available separately under the data use agreement described above.
+The code is released under the Apache License 2.0; see `LICENSE`. The graph, the benchmark,
+the independent questions and the images are available separately under the data use
+agreement described above.
 
 ## Citation
 

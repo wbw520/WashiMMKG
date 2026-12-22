@@ -9,7 +9,7 @@ the layout the graph expects.
 Running it is optional. Text-only reproduction needs no images at all; the multimodal and
 multimodal-chain templates, 466 of the 2,007 test items, do.
 
-    python tools/fetch_images.py --manifest ../washi-data/images/image_manifest.csv \
+    python tools/fetch_images.py --manifest ../WashiMMKG/images/image_manifest.csv \
         --out output/extracted_images
 
 Each download is checked against the SHA-256 recorded when the image was first collected,

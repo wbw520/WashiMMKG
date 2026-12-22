@@ -97,7 +97,12 @@ def entailed_recall(pred, gold):
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--method", default="wikiwalk",
-                    choices=["wikiwalk", "direct", "know", "know+", "fmt", "graph", "react"])
+                    choices=["wikiwalk", "direct", "know", "know+", "fmt", "graph", "react",
+                             "text", "mar", "onehop", "replay"],
+                    help="text: BM25 + sentence-encoder hybrid over triples; mar: the "
+                         "multi-agent retriever of Wang et al. (ICCV 2025); onehop: entity "
+                         "grounding plus one-hop neighbourhood, as in MuseKG; replay: answer "
+                         "again from the evidence stored in --evidence-from")
     ap.add_argument("--qa", default=None,
                     help="benchmark file (default bench/washi_qa.json); use to score the "
                          "same gold under a different generator's wording")
@@ -191,6 +196,31 @@ def main() -> None:
     ap.add_argument("--no-mention-roots", action="store_true",
                     help="ablation: rank entity names against the question instead of "
                          "resolving the mentions it makes")
+    # ---- revision experiments -------------------------------------------------------
+    ap.add_argument("--graph", default=None,
+                    help="graph file to retrieve from (default output/graph.v2.json); the "
+                         "benchmark's reference evidence is unchanged")
+    ap.add_argument("--text-model", default="nomic-ai/nomic-embed-text-v1.5",
+                    help="text: the sentence encoder fused with BM25")
+    ap.add_argument("--holdout-query-image", action="store_true",
+                    help="leave an item's query image out of every image index while that "
+                         "item is retrieved. The query image of a multimodal item is one of "
+                         "the pictured entity's own graph images, so the index otherwise "
+                         "holds an exact copy of it")
+    ap.add_argument("--perturb-query-image", action="store_true",
+                    help="replace each query image with a cropped, mirrored, down-sized, "
+                         "re-compressed copy, so that it is no longer pixel-identical to "
+                         "the indexed image")
+    ap.add_argument("--evidence-from", default=None,
+                    help="replay: result file whose stored triples are the evidence")
+    ap.add_argument("--match-count-to", default=None,
+                    help="replay: result file; each item's evidence is cut to the number "
+                         "of triples that file's method passed for the same item")
+    ap.add_argument("--react-pad-to", default=None,
+                    help="react: result file; after the agent finishes, its evidence is "
+                         "topped up from the facts it was shown but did not keep (ranked by "
+                         "similarity to the question) until it holds as many triples as "
+                         "that file's method passed for the same item")
     args = ap.parse_args()
 
     os.environ.setdefault("OPENAI_API_KEY", "EMPTY")
@@ -209,7 +239,7 @@ def main() -> None:
                                     base_url=args.judge_url,
                                     model=args.judge_model or args.model)
 
-    g = WikiGraph(str(cfg.output_dir / "graph.v2.json"),
+    g = WikiGraph(str(args.graph or cfg.output_dir / "graph.v2.json"),
                   text_only=args.text_only_kg,
                   drop_edges=args.drop_edges, drop_seed=args.drop_seed)
     if args.text_only_kg:
@@ -263,8 +293,45 @@ def main() -> None:
         print(f"building CLIP image index over {len(ent_imgs)} entities ...", flush=True)
         return ImageIndex(ent_imgs, args.clip, device=args.clip_device, base_dir=cfg.base_dir)
 
+    def _rows_of(path):
+        return {r["qid"]: r for r in json.loads(Path(path).read_text())["rows"]}
+
+    replay_rows = _rows_of(args.evidence_from) if args.evidence_from else {}
+    replay_style = (json.loads(Path(args.evidence_from).read_text())["summary"]["method"]
+                    if args.evidence_from else None)
+    count_rows = _rows_of(args.match_count_to) if args.match_count_to else {}
+    pad_rows = _rows_of(args.react_pad_to) if args.react_pad_to else {}
+
+    def _perturbed(path: str) -> str:
+        """A deterministic non-identical copy of a query image."""
+        import hashlib
+        from PIL import Image, ImageOps
+        cache = cfg.base_dir / "output" / "perturbed_queries"
+        cache.mkdir(parents=True, exist_ok=True)
+        key = hashlib.sha1(path.encode()).hexdigest()[:16]
+        dst = cache / f"{key}.jpg"
+        if not dst.exists():
+            im = Image.open(path).convert("RGB")
+            w, h = im.size
+            rng = random.Random(key)
+            cw, ch = int(w * 0.85), int(h * 0.85)       # keep 72% of the area
+            x0, y0 = rng.randint(0, w - cw), rng.randint(0, h - ch)
+            im = ImageOps.mirror(im.crop((x0, y0, x0 + cw, y0 + ch)))
+            im.thumbnail((512, 512))
+            im.save(dst, "JPEG", quality=60)
+        return str(dst)
+
     retriever = None
-    if args.method in ("fmt", "graph"):
+    mar_index = mar_img_idx = None
+    if args.method == "text":
+        print(f"building BM25 + {args.text_model} index ...", flush=True)
+        retriever = B.TextHybridRAG(g, args.text_model, device="cpu")
+    elif args.method == "mar":
+        mar_index = TextIndex(list(g.E), cfg.get("embeddings", "model"), device="cpu")
+        mar_img_idx = _image_index()
+    elif args.method == "onehop":
+        mar_index = TextIndex(list(g.E), cfg.get("embeddings", "model"), device="cpu")
+    elif args.method in ("fmt", "graph"):
         cls = B.FlatTripletRAG if args.method == "fmt" else B.GraphEgoRAG
         print(f"building {args.method} CLIP index ...", flush=True)
         retriever = cls(g, args.clip, device=args.clip_device,
@@ -318,6 +385,15 @@ def main() -> None:
             if has_query_image else []
         )
 
+        # graph images to leave out of the image indexes for this item (hold-out), as the
+        # graph records them and as absolute paths
+        ex_rel = tuple(i["path"] for i in (it.get("images") or [])) \
+            if (args.holdout_query_image and has_query_image) else ()
+        ex_abs = tuple(str(cfg.base_dir / p) for p in ex_rel)
+        n_images = 0
+        if args.perturb_query_image and q_images:
+            q_images = [_perturbed(p) for p in q_images]
+
         if args.method == "direct":
             ans = B.direct_answer(llm, it["question"], q_images)
         elif args.method in ("know", "know+"):
@@ -333,13 +409,59 @@ def main() -> None:
                          if (cfg.base_dir / i["path"]).exists()] or None
                 images = it["images"][:3]
             ans = B.answer_from_evidence(llm, it["question"], ev, paths)
-        elif args.method in ("fmt", "graph", "react"):
-            r = (B.ReActRAG(g, llm, react_index, steps=args.react_steps,
-                            base_dir=cfg.base_dir, image_index=react_img_idx)
-                 if args.method == "react" else retriever)
-            triples = r.retrieve(it["question"], args.budget,
-                                 query_images=q_images or None)
-            ev = "\n".join(f"- {B.triple_text(*t)}" for t in triples) or "(none)"
+        elif args.method in ("fmt", "graph", "react", "text", "mar", "onehop", "replay"):
+            hide_b = frozenset(
+                i["path"] for i in (it.get("images") or [])
+            ) if (args.hide_answer_captions
+                  and it["type"] in ("mm_chain", "multimodal")) else frozenset()
+            if args.method == "replay":
+                # the evidence another run retrieved, answered again -- optionally cut to
+                # the amount a second method passed for the same item, which is what a
+                # matched-evidence comparison needs. The stored list is in the order the
+                # budget was filled, so a prefix is what a smaller budget would have kept.
+                triples = [tuple(t) for t in replay_rows[it["qid"]]["triples"]]
+                if count_rows:
+                    triples = triples[: len(count_rows[it["qid"]]["triples"])]
+                triples = triples[: args.budget]
+            else:
+                if args.method == "react":
+                    r = B.ReActRAG(g, llm, react_index, steps=args.react_steps,
+                                   base_dir=cfg.base_dir, image_index=react_img_idx)
+                    r.exclude_images = ex_rel
+                elif args.method == "mar":
+                    r = B.MultiAgentRAG(g, llm, mar_index, base_dir=cfg.base_dir,
+                                        image_index=mar_img_idx, hide_captions=hide_b,
+                                        exclude_images=ex_rel)
+                elif args.method == "onehop":
+                    r = B.OneHopKGRAG(g, llm, mar_index)
+                else:
+                    r = retriever
+                triples = r.retrieve(it["question"], args.budget,
+                                     query_images=q_images or None, **(
+                                         {} if args.method == "react"
+                                         else {"exclude_images": ex_abs}))
+                if args.method == "react" and pad_rows:
+                    want = min(len(pad_rows[it["qid"]]["triples"]), args.budget)
+                    rest = [f for f in r.last_catalogue if f not in set(triples)]
+                    if len(triples) < want and rest:
+                        import numpy as _np
+                        qv = react_index.model.encode([it["question"]])
+                        fv = react_index.model.encode([B.triple_text(*f) for f in rest])
+                        qv = qv / _np.linalg.norm(qv, axis=-1, keepdims=True)
+                        fv = fv / _np.clip(_np.linalg.norm(fv, axis=-1, keepdims=True), 1e-12, None)
+                        seen_f = set(triples)
+                        for j in _np.argsort(-(fv @ qv[0])):
+                            if len(triples) >= want:
+                                break
+                            if rest[j] not in seen_f:
+                                seen_f.add(rest[j])
+                                triples.append(rest[j])
+            if args.method == "replay" and replay_style == "wikiwalk":
+                # WikiWalk's own evidence rendering (pipeline.evidence_text)
+                ev = "\n".join(f"- {h} --{rl}--> {u}" for h, rl, u in triples) \
+                    or "(no evidence retrieved)"
+            else:
+                ev = "\n".join(f"- {B.triple_text(*t)}" for t in triples) or "(none)"
             # A baseline that retrieves the right entity but is structurally incapable of
             # handing over its picture would lose every visual-terminal item on the
             # plumbing rather than on the retrieval. These baselines rank with images, so
@@ -353,10 +475,6 @@ def main() -> None:
                         if im.get("path") and im["path"] not in seen_p:
                             seen_p.add(im["path"])
                             images.append({"entity": n, **im})
-            hide_b = frozenset(
-                i["path"] for i in (it.get("images") or [])
-            ) if (args.hide_answer_captions
-                  and it["type"] in ("mm_chain", "multimodal")) else frozenset()
             for im in images[: args.answer_images]:
                 cap = "" if im["path"] in hide_b else (im.get("caption") or "")
                 ev += f"\n- [image of {im['entity']}] {cap}"
@@ -366,6 +484,7 @@ def main() -> None:
                 if fp.exists() and str(fp) not in paths:
                     paths.append(str(fp))
             paths = paths[: args.answer_images]
+            n_images = len(paths)
             ans = B.answer_from_evidence(llm, it["question"], ev, paths or None)
         else:
             # the caption of the item's own image is its gold answer, and it lives on the
@@ -398,10 +517,16 @@ def main() -> None:
                               model_select=args.model_select)
             iscores = None
             if img_idx is not None and q_images:
-                iscores = img_idx.score_image(q_images[0])
+                iscores = img_idx.score_image(q_images[0], exclude=ex_rel)
             r = rag.run(it["question"], image_scores=iscores, query_images=q_images)
             triples, images, ans = r.triples, r.images, r.answer
+            n_images = min(args.answer_images, len(set(q_images) | {
+                str(cfg.base_dir / im["path"]) for im in images[: args.answer_images]
+                if (cfg.base_dir / im["path"]).exists()}))
 
+        # the method's own cost, read before the grader's call is added to the same client
+        method_calls = llm.calls
+        tok_in, tok_out = llm.prompt_tokens, llm.completion_tokens
         ok = judge(judge_llm, it["question"], it["answer"], it["answer_atoms"], ans)
         p, rc = prf(triples, it["gold_triples"])
         return {
@@ -410,6 +535,10 @@ def main() -> None:
             "recall_entailed": entailed_recall(triples, it["gold_triples"]),
             "n_calls": llm.calls, "seconds": time.time() - t0,
             "answer": ans, "triples": [list(t) for t in triples],
+            # added for the revision: cost without the grader's call, and what the
+            # answerer was actually handed
+            "method_calls": method_calls, "prompt_tokens": tok_in,
+            "completion_tokens": tok_out, "n_images": n_images,
         }
 
     # Dissolving the reserve split into test grew the evaluation set, and re-running a
@@ -498,6 +627,12 @@ def main() -> None:
         "seconds_sd": statistics.pstdev([r["seconds"] for r in rows]),
         "by_type": {},
     }
+    if rows and all("prompt_tokens" in r for r in rows):
+        out["evidence_mean"] = statistics.mean(len(r["triples"]) for r in rows)
+        out["images_mean"] = statistics.mean(r["n_images"] for r in rows)
+        out["method_calls_mean"] = statistics.mean(r["method_calls"] for r in rows)
+        out["prompt_tokens_mean"] = statistics.mean(r["prompt_tokens"] for r in rows)
+        out["completion_tokens_mean"] = statistics.mean(r["completion_tokens"] for r in rows)
     for t in sorted({r["type"] for r in rows}):
         sub = [r for r in rows if r["type"] == t]
         out["by_type"][t] = {

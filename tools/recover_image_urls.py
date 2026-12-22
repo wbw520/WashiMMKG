@@ -89,10 +89,27 @@ def fetch(site: Site, url: str, timeout: int = 25) -> bytes | None:
         return None
 
 
+def safe_join(base: str, rel: str) -> str | None:
+    """urljoin, but a malformed href does not end the crawl.
+
+    Pages carry unrendered template placeholders such as `http://[template_url]`, and
+    urlsplit raises on those -- a bracketed host is parsed as an IPv6 literal. One such
+    link on one page killed a run that had already recovered 220 addresses.
+    """
+    try:
+        out = urllib.parse.urljoin(base, rel)
+        urllib.parse.urlsplit(out)        # force the parse here, where it is caught
+        return out
+    except Exception:
+        return None
+
+
 def image_urls(page_url: str, html: str) -> set[str]:
-    out = set(IMG_RE.findall(html))
+    out = {u for u in IMG_RE.findall(html) if "[" not in u}
     for rel in ATTR_RE.findall(html) + CSS_RE.findall(html):
-        out.add(urllib.parse.urljoin(page_url, rel))
+        joined = safe_join(page_url, rel)
+        if joined:
+            out.add(joined)
     return {u for u in out if u.startswith("http")}
 
 
@@ -129,8 +146,14 @@ def crawl(seed: str, hashes: dict[str, str], max_pages: int, delay: float,
                           flush=True)
         # follow same-host links one level at a time
         for href in PAGE_RE.findall(html):
-            nxt = urllib.parse.urljoin(page, href)
-            if urllib.parse.urlparse(nxt).netloc == host and nxt not in seen_pages:
+            nxt = safe_join(page, href)
+            if nxt is None:
+                continue
+            try:
+                same_host = urllib.parse.urlparse(nxt).netloc == host
+            except Exception:
+                continue
+            if same_host and nxt not in seen_pages:
                 if len(queue) < max_pages * 3:
                     queue.append(nxt)
     return found
@@ -162,7 +185,11 @@ def main() -> None:
             continue
         print(f"\n=== {source}: {len(outstanding)} images outstanding ===", flush=True)
         for seed in urls:
-            got = crawl(seed, hashes, args.max_pages, args.delay)
+            try:
+                got = crawl(seed, hashes, args.max_pages, args.delay)
+            except Exception as exc:
+                print(f"  {seed} -> crawl failed ({type(exc).__name__}), moving on", flush=True)
+                continue
             new = {k: v for k, v in got.items() if k not in found}
             found.update(new)
             print(f"  {seed} -> {len(new)} new", flush=True)

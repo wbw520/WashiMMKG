@@ -96,7 +96,7 @@ def qa_panel_data(qa_path: Path):
     by_type = collections.Counter(i["type"] for i in items)
     # display form: the type names are lower-case identifiers in the data
     # "mm_chain".capitalize() gives "Mm_chain"; the type names are the axis labels
-    pretty = {"mm_chain": "MM Chain", "multimodal": "Multimodal"}
+    pretty = {"mm_chain": "MM-chain", "multimodal": "Multimodal"}
     return counts, note, {pretty.get(k, k.capitalize()): v
                           for k, v in by_type.most_common()}
 
@@ -185,25 +185,25 @@ def main() -> None:
                   ("Text attributes", bars["Text Info"], "textual"),
                   ("Images", bars["Images"], "visual"),
                   ("Illustrated entities", bars["MM Entities"], "visual")]
-    _panel_title(axs[0], "(a) WashiMMKG", note.replace(" (", " \u00b7 ").replace(")", ""))
+    _panel_title(axs[0], "a) WashiMMKG", note.replace(" (", " \u00b7 ").replace(")", ""))
     _hbars(axs[0], graph_rows)
 
     if qa is not None:
         counts, qa_note, by_type = qa
         hops = qa_note.split(" - ")
-        _panel_title(axs[1], "(b) Washi QA benchmark")
+        _panel_title(axs[1], "b) Washi QA benchmark")
         # the closed-book probe is an experiment, not a property of the data: it lives in
         # the Results text, so the fourth tile carries the split instead
         _tiles(axs[1], [(f"{counts['Total QA']:,}", "items"),
                         ("2.4", "avg hops"),
                         ("18 / 20", "words per Q / A"),
                         ("2,007 / 85", "test / dev split")])
-        _band(axs[1], [("multimodal", counts["MM Questions"], "visual"),
-                       ("text-only", counts["Text-only"], "textual")], counts["Total QA"])
-        VISUAL_T = {"Multimodal", "MM Chain"}
+        _band(axs[1], [("image-linked", counts["MM Questions"], "visual"),
+                       ("no linked image", counts["Text-only"], "textual")], counts["Total QA"])
+        VISUAL_T = {"Multimodal", "MM-chain"}
         rows = [(k, v, "whole" if k == "Aggregation" else ("visual" if k in VISUAL_T else "textual"))
                 for k, v in by_type.items()]
-        _panel_title(axs[2], "(c) Question types",
+        _panel_title(axs[2], "c) Question types",
                      "textual (blue) \u00b7 visual (orange) \u00b7 whole-graph (grey)")
         _hbars(axs[2], rows)
     else:

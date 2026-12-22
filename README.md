@@ -24,8 +24,18 @@ below) because they are large and because the source material has its own terms 
 - `page.py` renders an entity as the page the navigator observes
 - `walker.py` does root initialisation, the cite/follow split and chain verification
 - `pipeline.py` merges the chains and calls the answerer
-- `baselines.py` holds Direct, Know, Know⁺, FMT-RAG, GraphRAG and ReAct
-- `evaluate.py` runs any method over a split and writes one result file
+- `baselines.py` holds Direct, Know, Know⁺, FMT-RAG, GraphRAG and ReAct, and the three
+  baselines added in revision: a hybrid text retriever (BM25 and a dense sentence encoder
+  over the triple sentences, combined by reciprocal-rank fusion), a one-hop
+  entity-neighbourhood retriever in the manner of MuseKG, and the multi-agent retriever of
+  our earlier paper (Wang et al., ICCV 2025)
+- `evaluate.py` runs any method over a split and writes one result file, with the tokens
+  the server counted for it
+
+Every prompt is in the repository: graph construction in `washi_kg/prompts.py`, question
+verbalisation in `bench/prompts.py`, closed-book answering in `bench/validate.py`,
+retrieval, answering, ReAct and the added baselines in `wikirag/prompts.py`, and answer
+grading in `wikirag/evaluate.py` (`JUDGE_SYSTEM`).
 
 ## Reproducing the paper
 
@@ -44,6 +54,33 @@ python -m wikirag.evaluate --method react --split test \
   --base-url http://127.0.0.1:8100/v1 --model gemma-4-31b-it \
   --clip-device cuda:0 --out results/react.test.json
 
+# the baselines added in revision: text (hybrid text retrieval), onehop, mar
+python -m wikirag.evaluate --method text --split test \
+  --no-captions --hide-answer-captions --budget 16 \
+  --base-url http://127.0.0.1:8100/v1 --model gemma-4-31b-it \
+  --clip-device cuda:0 --out results/text-hybrid.json
+
+# WikiWalk at about ReAct's number of calls: one query walker, no chain verification
+python -m wikirag.evaluate --method wikiwalk --split test \
+  --no-captions --hide-answer-captions --beam 5 --max-depth 4 --budget 16 \
+  --subqueries 1 --no-verify \
+  --base-url http://127.0.0.1:8100/v1 --model gemma-4-31b-it \
+  --clip-device cuda:0 --out results/wikiwalk-lite.json
+
+# matched evidence: answer again from WikiWalk's stored evidence, cut for each question
+# to the number of triples ReAct passed
+python -m wikirag.evaluate --method replay --split test \
+  --no-captions --hide-answer-captions --budget 16 \
+  --evidence-from results/wikiwalk.test.json --match-count-to results/react.test.json \
+  --base-url http://127.0.0.1:8100/v1 --model gemma-4-31b-it \
+  --out results/replay-wikiwalk-at-react.json
+
+# image queries with the query image itself left out of the image index
+python -m wikirag.evaluate --method wikiwalk --split test --type multimodal \
+  --holdout-query-image --no-captions --hide-answer-captions --beam 5 --max-depth 4 \
+  --budget 16 --base-url http://127.0.0.1:8100/v1 --model gemma-4-31b-it \
+  --clip-device cuda:0 --out results/holdout-wikiwalk.json
+
 # one fixed judge re-grades a finished run without re-running retrieval
 python tools/rejudge.py --url http://127.0.0.1:8100/v1 --model gemma-4-31b-it \
   --only 'react.test.*.json' --workers 16
@@ -51,16 +88,19 @@ python tools/rejudge.py --url http://127.0.0.1:8100/v1 --model gemma-4-31b-it \
 
 `tools/fill_paper.py` writes measured numbers into the manuscript, and
 `tools/check_paper_numbers.py` verifies that every number in the tables still matches the
-result file it came from. `tools/make_supplement.py` regenerates the supplementary tables.
+result file it came from. `tools/make_supplement.py` regenerates the supplementary tables
+(the sections added in revision are in `tools/make_supplement_revision.py`).
+`tools/graph_audit.py make` writes the self-contained page on which the graph was audited
+against its sources, and `tools/graph_audit.py score` reads the exported labels.
 
 ## Evaluation protocol
 
 Two settings decide what a run means and are worth stating explicitly:
 
 - `--no-captions` blanks every image caption, in the graph and in the benchmark records.
-  All reported results use it. Showing captions raises accuracy by 0.0120, almost entirely
-  by leaking the answer on multimodal-chain questions, where accuracy goes from 0.268 to
-  0.416 while every other template is unchanged.
+  All reported results use it. Showing every caption raises accuracy by 0.0120 by leaking
+  the answer on multimodal-chain questions, where accuracy goes from 0.268 to 0.490; it is
+  reported as a bound on leakage, not as a variant of the method.
 - `--budget K` is the number of triples handed to the answerer, and is the same for every
   retrieval method so the comparison isolates *which* evidence a method finds rather than
   how much it may show.
@@ -71,12 +111,15 @@ cannot be separated afterwards.
 
 ## Data
 
-The graph, the benchmark and the images are available from the corresponding author under
-a data use agreement: download
+The graph, the benchmark and the images that we are entitled to pass on are available to
+anyone who signs the data use agreement: download
 [WashiMMKG_Data_Use_Agreement.docx](https://github.com/wbw520/WashiMMKG/raw/main/WashiMMKG_Data_Use_Agreement.docx),
-complete and sign it, and send it as a PDF from an institutional e-mail address to
-wang@im.sanken.osaka-u.ac.jp; a download link follows on countersignature. The data come
-as an archive. Images that we cannot redistribute are listed in the archive's
+complete and sign it, and send it as a PDF to wang@im.sanken.osaka-u.ac.jp; a download
+link is sent in reply. The agreement permits non-commercial research and teaching, which
+includes reproducing the results of the paper and evaluating other methods on the
+benchmark, and it does not permit commercial use. The data come as an archive with every
+text component in full and 255 of the graph's 610 images (213 recorded by the authors or
+provided by their collaborators, 42 from Wikimedia Commons). Images that we cannot redistribute are listed in the archive's
 manifest with their source, and a recovered file address where one exists; given the
 archive,
 
@@ -93,7 +136,7 @@ multimodal-chain templates do. Point the code at them by setting the paths in
 ## License
 
 The code is released under the Apache License 2.0; see `LICENSE`. The graph, the benchmark
-and the images are available separately on request, under their own terms.
+and the images are available separately under the data use agreement described above.
 
 ## Citation
 

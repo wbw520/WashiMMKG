@@ -26,7 +26,7 @@ import sys
 
 BASE = pathlib.Path(__file__).resolve().parents[1]
 R = BASE / os.environ.get("WASHI_RESULTS", "results")
-TEX = BASE.parent.parent / "Washi_NPJ_Heritage_Science" / "sn-article.tex"
+TEX = BASE.parent.parent / "paper" / "sn-article.tex"
 
 BACKBONES = [
     ("Qwen3.5-9B", "qwen9"),

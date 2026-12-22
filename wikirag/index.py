@@ -66,6 +66,9 @@ class ImageIndex:
 
         self.entities: list[str] = []
         vecs: list[np.ndarray] = []
+        # per-image vectors, kept so that one image can be left out of its entity's mean
+        # when it is itself the query (see `score_image(exclude=...)`)
+        self.per_image: dict[str, list[tuple[str, np.ndarray]]] = {}
         for ent, paths in entity_images.items():
             embs = []
             for p in paths:
@@ -77,6 +80,7 @@ class ImageIndex:
                 with torch.no_grad():
                     inp = self.proc(images=im, return_tensors="pt").to(device)
                     embs.append(_feat(self.model.get_image_features(**inp))[0].cpu().numpy())
+                self.per_image.setdefault(ent, []).append((str(p), embs[-1]))
             if embs:
                 # one vector per entity: an entity's images are views of one thing, so the
                 # mean is the entity's appearance rather than any single photograph's
@@ -84,11 +88,21 @@ class ImageIndex:
                 vecs.append(np.mean(embs, axis=0))
         self.emb = _l2(np.asarray(vecs, dtype=np.float32)) if vecs else np.zeros((0, 768), np.float32)
 
-    def score_image(self, image_path) -> dict[str, float]:
+    def score_image(self, image_path, exclude=()) -> dict[str, float]:
+        """Similarity of one query image to every illustrated entity.
+
+        `exclude` names graph images (by their recorded path) to leave out of the index
+        for this query. A benchmark query image is one of the pictured entity's own
+        graph images, so the index holds an exact copy of it; excluding it asks the
+        harder question of whether the entity can be found from its *other* pictures.
+        An entity whose only image is excluded has no visual entry at all and is not
+        returned.
+        """
         from PIL import Image
 
         if not len(self.emb):
             return {}
+        exclude = {str(x) for x in (exclude or ())}
         try:
             im = Image.open(image_path).convert("RGB")
         except Exception:
@@ -97,4 +111,14 @@ class ImageIndex:
             inp = self.proc(images=im, return_tensors="pt").to(self.device)
             q = _feat(self.model.get_image_features(**inp))[0].cpu().numpy()
         q = _l2(q[None, :])[0]
-        return {e: float(s) for e, s in zip(self.entities, self.emb @ q)}
+        out = {e: float(s) for e, s in zip(self.entities, self.emb @ q)}
+        if exclude:
+            for ent, items in self.per_image.items():
+                if not any(p in exclude for p, _ in items):
+                    continue
+                rest = [v for p, v in items if p not in exclude]
+                if rest:
+                    out[ent] = float(_l2(np.mean(rest, axis=0)[None, :].astype(np.float32))[0] @ q)
+                else:
+                    out.pop(ent, None)
+        return out

@@ -39,7 +39,7 @@ ACC, PRE, REC = PALETTE["blue_main"], PALETTE["red_strong"], PALETTE["teal"]
 TYPES = ["chain", "intersection", "comparative", "temporal", "aggregation", "multimodal", "mm_chain"]
 TYPE_LABEL = {"chain": "Chain", "intersection": "Intersection", "comparative": "Comparative",
               "temporal": "Temporal", "aggregation": "Aggregation", "multimodal": "Multimodal",
-              "mm_chain": "MM chain"}
+              "mm_chain": "MM-chain"}
 
 
 def apply_publication_style(font_size: int = 13, axes_linewidth: float = 1.6) -> None:
@@ -96,7 +96,7 @@ def fig_sweeps(out: pathlib.Path):
     ax.set_xticks(ks)
     ax.set_xlabel("Evidence budget $K$ (triples shown to the answerer)")
     ax.set_ylim(0.3, 0.85)
-    ax.set_title("(a) Budget $K$ (walk fixed, 21.1 calls)", loc="left")
+    ax.set_title("a) Budget $K$ (walk fixed, 21.1 calls)", loc="left")
     ax.legend(loc="lower right")
 
     # (b) search shape: accuracy against agent calls
@@ -118,7 +118,7 @@ def fig_sweeps(out: pathlib.Path):
     ax.set_ylabel("Accuracy")
     ax.set_xlim(13, 22)
     ax.set_ylim(0.64, 0.78)
-    ax.set_title("(b) Search width and depth", loc="left")
+    ax.set_title("b) Search width and depth", loc="left")
     ax.legend(loc="lower right")
 
     # (c) graph completeness
@@ -135,7 +135,7 @@ def fig_sweeps(out: pathlib.Path):
     ax.set_xticklabels([f"{d}%" for d in drops])
     ax.set_xlabel("Edges removed from the graph")
     ax.set_ylim(0.3, 0.85)
-    ax.set_title("(c) Graph completeness", loc="left")
+    ax.set_title("c) Graph completeness", loc="left")
     ax.legend(loc="lower left")
 
     for a in axes[::2]:
@@ -175,7 +175,7 @@ def fig_methods_bytype(out: pathlib.Path):
 
 # ------------------------------------------------------------------ per-type: ablations
 SHORT = {"chain": "Chain", "intersection": "Inter.", "comparative": "Comp.", "temporal": "Temp.",
-         "aggregation": "Aggr.", "multimodal": "Multi.", "mm_chain": "MMch."}
+         "aggregation": "Aggr.", "multimodal": "MM", "mm_chain": "MM-chain"}
 GROUPS = [
     ("(a) Graph images and search roots",
      [("Full", "abl-full.test"), ("Text-only KG", "abl-text-only-kg.test"), ("no image roots", "abl-no-image-roots.test"),
@@ -273,15 +273,15 @@ def fig_ablation_groups(out: pathlib.Path):
     gs = fig.add_gridspec(4, 3, height_ratios=[1, 0.13, 1, 0.08], hspace=0.45, wspace=0.28,
                           left=0.05, right=0.99, top=0.95, bottom=0.03)
     groups = dict(GROUPS)
-    top = [("(a) Graph images and search roots", groups["(a) Graph images and search roots"]),
-           ("(b) Sub-queries, cite/follow, page budget", groups["(b) Sub-queries, cite/follow, page budget"]),
-           ("(c) Search width and depth", groups["(c) Search width and depth"])]
+    top = [("a) Graph images and search roots", groups["(a) Graph images and search roots"]),
+           ("b) Sub-queries, cite/follow, page budget", groups["(b) Sub-queries, cite/follow, page budget"]),
+           ("c) Search width and depth", groups["(c) Search width and depth"])]
     for c, (title, cfgs) in enumerate(top):
         ax = fig.add_subplot(gs[0, c]); h, l = _delta_bars(ax, title, cfgs)
         _legend_axis(fig.add_subplot(gs[1, c]), h, l, ncol=3)
-    sweeps = [("(d) Evidence budget $K$", SWEEPS["(e) Evidence budget $K$"]),
-              ("(e) Images shown to the answerer", SWEEPS["(f) Images shown to the answerer"]),
-              ("(f) Graph completeness", SWEEPS["(h) Graph completeness"])]
+    sweeps = [("d) Evidence budget $K$", SWEEPS["(e) Evidence budget $K$"]),
+              ("e) Images shown to the answerer", SWEEPS["(f) Images shown to the answerer"]),
+              ("f) Graph completeness", SWEEPS["(h) Graph completeness"])]
     for c, (title, (xs, runs, xlabel, x_full)) in enumerate(sweeps):
         ax = fig.add_subplot(gs[2, c]); h, l = _sweep(ax, title, xs, runs, xlabel, x_full)
     _legend_axis(fig.add_subplot(gs[3, :]), h, l, ncol=7)

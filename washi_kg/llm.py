@@ -73,6 +73,14 @@ class LLMClient:
         # is off unless a task asks for it.
         self.enable_thinking = bool(config.get("llm", "enable_thinking", default=False))
         self._config = config
+        # Tokens as the server counted them, summed over this client's calls. A method's
+        # cost is not its call count alone: an agent that resends its whole trajectory
+        # every turn and one that sends a single page make "one call" mean different
+        # things, and only the server knows what an image cost.
+        import threading
+        self._usage_lock = threading.Lock()
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
 
         if self.provider == "anthropic":
             import anthropic  # imported lazily so the other backend need not be installed
@@ -87,6 +95,14 @@ class LLMClient:
             self._client = OpenAI(base_url=base_url, api_key=api_key)
         else:
             raise ValueError(f"Unknown llm.provider: {self.provider!r}")
+
+    def _note_usage(self, resp) -> None:
+        u = getattr(resp, "usage", None)
+        if u is None:
+            return
+        with self._usage_lock:
+            self.prompt_tokens += int(getattr(u, "prompt_tokens", 0) or 0)
+            self.completion_tokens += int(getattr(u, "completion_tokens", 0) or 0)
 
     def _extra_body(self) -> dict:
         """Server-side knobs for OpenAI-compatible backends (vLLM passes these on).
@@ -142,6 +158,7 @@ class LLMClient:
             ],
             extra_body=self._extra_body(),
         ))
+        self._note_usage(resp)
         return resp.choices[0].message.content or ""
 
     # ---------------------------------------------------------------- vision
@@ -202,6 +219,7 @@ class LLMClient:
                     self.context_drops = getattr(self, "context_drops", 0) + 1
                     continue
                 raise
+            self._note_usage(resp)
             return resp.choices[0].message.content or ""
 
 

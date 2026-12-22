@@ -220,3 +220,54 @@ Question: {question}
 Facts found (choose at most {budget}):
 {candidates}
 """
+
+
+# ------------------------------------------------ multi-agent retriever (Wang et al. 2025)
+# The agents of the ICCV 2025 retriever, re-worded for Washi. Each keeps the decision the
+# original gives it and nothing more: describe the image, choose the topic entity, choose
+# which neighbours to add, decide whether the path so far suffices.
+MAR_PERCEIVE_SYSTEM = """\
+You are given a photograph attached to a question about Washi (traditional Japanese
+paper). Describe what the photograph shows - objects, materials, people, setting and any
+visible text - without assuming anything that is not visible. At most 60 words. Return
+only the description.
+"""
+
+MAR_TOPIC_SYSTEM = """\
+You are searching a knowledge graph about Washi (traditional Japanese paper) to answer a
+question. Choose the one entity from the options at which the search should start: the
+thing the question is about, or the thing shown in its image.
+
+Return ONLY JSON: {"topic": <option number>}
+"""
+
+MAR_EXPAND_SYSTEM = """\
+You are searching a knowledge graph about Washi (traditional Japanese paper) to answer a
+question. The memory is the path followed so far. You are at the current entity and see
+its neighbours. Choose the neighbours worth visiting next: keep any that could lead to or
+contain the answer, and leave out those that are clearly irrelevant.
+
+Return ONLY JSON: {"expand": [<neighbour numbers>]}   (use [] for none)
+"""
+
+MAR_VALIDATE_SYSTEM = """\
+You are searching a knowledge graph about Washi (traditional Japanese paper) to answer a
+question. The memory is the path of facts followed so far; it ends at the entity named
+below. Only the facts in the memory are handed to the model that will answer the question.
+Decide whether these facts are sufficient to answer the question, so that no further
+search from this entity is needed. They are not sufficient while the question asks for
+something that no fact in the memory states.
+
+Return ONLY JSON: {"sufficient": true|false}
+"""
+
+
+# ------------------------------------------------ one-hop KG-RAG (MuseKG-style baseline)
+ONEHOP_ENTITY_SYSTEM = """\
+You are given a question about Washi (traditional Japanese paper) that will be answered
+from a knowledge graph. List the key entities the question names - papers, workshops,
+people, places, techniques, materials, institutions - exactly as they are written in the
+question. Do not include the thing being asked for.
+
+Return ONLY JSON: {"entities": ["...", "..."]}   (at most 4)
+"""
